@@ -4900,14 +4900,65 @@ export async function registerRoutes(
            ORDER BY postponed_at DESC`,
           [date]
         );
+
+        const taskProjectMap = new Map<string, string>();
+        const taskNameProjectMap = new Map<string, string>();
+        const postTaskIds = Array.from(new Set(postRes.rows.map((r: any) => String(r.task_id || '')).filter(Boolean)));
+        if (postTaskIds.length > 0) {
+          try {
+            const { pmsPool } = await import('./pmsSupabase');
+            const pmsRes = await pmsPool.query(
+              `SELECT pt.id::text as task_id, pt.task_name, p.title as project_name
+               FROM project_tasks pt
+               JOIN projects p ON pt.project_id = p.id
+               WHERE pt.id::text = ANY($1::text[])`,
+              [postTaskIds]
+            );
+            pmsRes.rows.forEach((row: any) => {
+              if (row.task_id && row.project_name) {
+                taskProjectMap.set(String(row.task_id), row.project_name);
+              }
+              if (row.task_name && row.project_name) {
+                taskNameProjectMap.set(String(row.task_name).trim().toLowerCase(), row.project_name);
+              }
+            });
+          } catch (pmsErr) {
+            console.error("Admin all-plans PMS project lookup failed:", pmsErr);
+          }
+
+          // Fallback to local plan_tasks if any task wasn't in PMS
+          const missingIds = postTaskIds.filter(id => !taskProjectMap.has(id));
+          if (missingIds.length > 0) {
+            try {
+              const localRes = await pool.query(
+                `SELECT DISTINCT ON (task_id) task_id, project_name
+                 FROM plan_tasks
+                 WHERE task_id = ANY($1::varchar[]) AND project_name IS NOT NULL AND project_name <> ''`,
+                [missingIds]
+              );
+              localRes.rows.forEach((row: any) => {
+                if (row.task_id && row.project_name) {
+                  taskProjectMap.set(String(row.task_id), row.project_name);
+                }
+              });
+            } catch (localErr) {
+              console.error("Admin all-plans local project lookup failed:", localErr);
+            }
+          }
+        }
+
         postponed = postRes.rows.map((row: any) => {
           const emp = employeeMap.get(row.postponed_by);
+          const resolvedProject =
+            (row.task_id ? taskProjectMap.get(String(row.task_id)) : undefined) ||
+            (row.task_name ? taskNameProjectMap.get(String(row.task_name).trim().toLowerCase()) : undefined) ||
+            '';
           return {
             id: row.id,
             employeeId: row.postponed_by,
             name: emp?.name || 'Unknown',
             department: emp?.department || 'Unassigned',
-            projectName: '',
+            projectName: resolvedProject,
             taskName: row.task_name || '—',
             newDate: row.new_due_date || '—',
             reason: row.reason || '',

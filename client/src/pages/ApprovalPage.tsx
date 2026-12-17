@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,6 +21,7 @@ import type { TimeEntry, SiteReport } from '@shared/schema';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { format, parseISO, startOfDay, endOfDay, isWithinInterval, startOfMonth, endOfMonth, addMonths, subMonths, subDays, startOfWeek, endOfWeek } from 'date-fns';
 import ActivityTimelinePanel from '@/components/ActivityTimelinePanel';
+import DailyPlansSubmittedPanel from '@/components/DailyPlansSubmittedPanel';
 import { DEFAULT_VALIDATION_RULES, TIMESHEET_MIN_CHARS, type ValidationRules } from '@shared/timesheetValidation';
 import { useValidationRules, VALIDATION_RULES_QUERY_KEY } from '@/hooks/useValidationRules';
 
@@ -135,7 +136,6 @@ export default function ApprovalPage({ user }: { user: User }) {
   const [siteReportDetailOpen, setSiteReportDetailOpen] = useState(false);
   const [siteReportDetail, setSiteReportDetail] = useState<any>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
 
   // Helper to check if entry should be shown in approvals (exclude draft entries)
   const isApprovalEntry = (entry: ExtendedTimeEntry): boolean => {
@@ -175,28 +175,9 @@ export default function ApprovalPage({ user }: { user: User }) {
 
   const siteReportsCount = useMemo(() => rawSiteReports.filter(r => r.status === 'pending').length, [rawSiteReports]);
 
-  const { data: rawDailyPlans = [], isLoading: isPlansLoading, refetch: refetchPlans } = useQuery<any[]>({
+  const { data: rawDailyPlans = [], refetch: refetchPlans } = useQuery<any[]>({
     queryKey: ['/api/daily-plans/all'],
   });
-
-  useEffect(() => {
-    if (!deviationTaskId || isPlansLoading) return;
-    const matchingPlan = rawDailyPlans.find(plan =>
-      plan.tasks?.some((task: any) => String(task.id) === deviationTaskId)
-    );
-    if (matchingPlan) {
-      setCurrentTab('dailyPlans');
-      setExpandedPlanId(matchingPlan.id);
-    }
-  }, [deviationTaskId, isPlansLoading, rawDailyPlans]);
-
-  useEffect(() => {
-    if (!deviationTaskId || !expandedPlanId) return;
-    document.getElementById(`deviation-task-${deviationTaskId}`)?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'center',
-    });
-  }, [deviationTaskId, expandedPlanId, rawDailyPlans]);
 
   const pendingPlansCount = useMemo(() =>
     rawDailyPlans.filter(p => p.tasks.some((t: any) => t.isDeviation && t.status === 'pending')).length
@@ -346,15 +327,6 @@ export default function ApprovalPage({ user }: { user: User }) {
       toast({ title: 'Could not put on hold', variant: 'destructive' });
     },
     onSuccess: () => toast({ title: "Put On Hold", variant: "default" }),
-  });
-
-  const updatePlanTaskMutation = useMutation({
-    mutationFn: async ({ taskId, status }: { taskId: string; status: 'approved' | 'rejected' }) =>
-      apiRequest('PATCH', `/api/daily-plans/tasks/${taskId}/status`, { status }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/daily-plans/all'] });
-      toast({ title: "Plan Task Updated" });
-    },
   });
 
   const bulkApproveMutation = useMutation({
@@ -1452,137 +1424,10 @@ export default function ApprovalPage({ user }: { user: User }) {
         )}
 
         <TabsContent value="dailyPlans">
-          <div className="space-y-2">
-            {rawDailyPlans.length === 0 ? (
-              <div className="text-center py-12 bg-slate-800/20 rounded-lg border border-dashed border-amber-500/20">
-                <Target className="w-8 h-8 text-amber-500/40 mx-auto mb-2" />
-                <p className="text-amber-200/40">No daily plans submitted yet.</p>
-              </div>
-            ) : (
-              rawDailyPlans.map((plan: any) => {
-                const isExpanded = expandedPlanId === plan.id;
-                const deviations = (plan.tasks || []).filter((t: any) => t.isDeviation && t.status === 'pending');
-                const postponed = plan.postponedTasks || [];
-
-                return (
-                  <div key={plan.id} className="rounded-2xl border border-amber-500/10 bg-slate-900/60 overflow-hidden">
-                    {/* Summary row – click to expand */}
-                    <button
-                      type="button"
-                      onClick={() => setExpandedPlanId(isExpanded ? null : plan.id)}
-                      className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-800/40 transition-colors text-left"
-                    >
-                      <div className="flex items-center gap-4">
-                        <div className="w-9 h-9 rounded-full bg-amber-600/20 flex items-center justify-center text-sm text-amber-500 font-bold border border-amber-500/20 shrink-0">
-                          {(plan.employeeName || 'U').charAt(0)}
-                        </div>
-                        <div>
-                          <p className="text-sm font-bold text-white">{plan.employeeName}</p>
-                          <p className="text-[10px] text-amber-400/50 uppercase font-bold tracking-wider">{plan.employeeCode} · {plan.date}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <div className="flex gap-1.5">
-                          <span className="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/20 px-2 py-0.5 rounded-full font-bold">
-                            {(plan.tasks || []).filter((t: any) => !t.isDeviation).length} Tasks
-                          </span>
-                          {deviations.length > 0 && (
-                            <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full font-bold animate-pulse">
-                              {deviations.length} Dev
-                            </span>
-                          )}
-                          {postponed.length > 0 && (
-                            <span className="text-[10px] bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-full font-bold">
-                              {postponed.length} Postponed
-                            </span>
-                          )}
-                        </div>
-                        {isExpanded ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
-                      </div>
-                    </button>
-
-                    {/* Expanded area */}
-                    {isExpanded && (
-                      <div className="border-t border-slate-800 px-5 py-4 space-y-4">
-                        {/* Planned Tasks */}
-                        <div>
-                          <p className="text-[10px] text-blue-400 font-black uppercase tracking-widest mb-2">📋 Planned Tasks</p>
-                          <div className="space-y-2">
-                            {(plan.tasks || []).map((task: any) => {
-                              const schedule = parsePlanScheduleData(task);
-                              const start = formatPlanTime12h(schedule.startTime || task.startTime);
-                              const end = formatPlanTime12h(schedule.endTime || task.endTime);
-                              const subtaskName = schedule.subtaskName || task.subtaskName;
-                              return (
-                                <div
-                                  key={task.id}
-                                  id={String(task.id) === deviationTaskId ? `deviation-task-${task.id}` : undefined}
-                                  className={`flex items-center justify-between p-3 rounded-xl border ${String(task.id) === deviationTaskId ? 'ring-2 ring-amber-400' : ''} ${task.isDeviation ? 'bg-amber-500/5 border-amber-500/20' : 'bg-slate-800/30 border-slate-700/40'}`}
-                                >
-                                  <div>
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <span className="text-sm font-bold text-white">{task.taskName}</span>
-                                      {task.isDeviation && <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/30 text-[8px] h-4">Deviation</Badge>}
-                                      {(start && end) && (
-                                        <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2 py-0.5 rounded-full whitespace-nowrap">
-                                          {start} – {end}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">{task.projectName}</p>
-                                    {subtaskName && <p className="text-[11px] text-blue-300/70 mt-0.5">↳ {subtaskName}</p>}
-                                    {task.isDeviation && task.deviationReason && (
-                                      <p className="text-xs text-amber-200/60 italic mt-0.5">"{task.deviationReason}"</p>
-                                    )}
-                                  </div>
-                                  {task.isDeviation && task.status === 'pending' ? (
-                                    <div className="flex gap-1.5 shrink-0 ml-3">
-                                      <Button size="sm" variant="destructive" className="h-7 text-[10px] px-2"
-                                        onClick={() => updatePlanTaskMutation.mutate({ taskId: task.id, status: 'rejected' })}>
-                                        Reject
-                                      </Button>
-                                      <Button size="sm" className="h-7 text-[10px] px-2 bg-green-600 hover:bg-green-500"
-                                        onClick={() => updatePlanTaskMutation.mutate({ taskId: task.id, status: 'approved' })}>
-                                        Approve
-                                      </Button>
-                                    </div>
-                                  ) : (
-                                    <Badge className={`uppercase text-[8px] shrink-0 ml-3 ${task.status === 'approved' ? 'bg-green-500/20 text-green-400' : task.status === 'rejected' ? 'bg-red-500/20 text-red-400' : 'bg-slate-800 text-slate-500'}`}>
-                                      {task.status}
-                                    </Badge>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Postponed Tasks */}
-                        {postponed.length > 0 && (
-                          <div>
-                            <p className="text-[10px] text-orange-400 font-black uppercase tracking-widest mb-2">⏭️ Postponed Tasks</p>
-                            <div className="space-y-2">
-                              {postponed.map((pt: any, i: number) => (
-                                <div key={i} className="flex items-start justify-between p-3 rounded-xl border bg-orange-500/5 border-orange-500/20">
-                                  <div>
-                                    <span className="text-sm font-bold text-white">{pt.task_name}</span>
-                                    <p className="text-xs text-orange-200/60 italic mt-0.5">"{pt.reason}"</p>
-                                  </div>
-                                  <span className="text-[10px] bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-full font-bold shrink-0 ml-3">
-                                    Due: {pt.new_due_date}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          <DailyPlansSubmittedPanel
+            deviationTaskId={deviationTaskId}
+            onDeviationMatched={() => setCurrentTab('dailyPlans')}
+          />
         </TabsContent>
       </Tabs>
 

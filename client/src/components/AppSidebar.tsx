@@ -80,6 +80,7 @@ export default function AppSidebar({ userRole, pendingApprovals = 0, pendingReje
   const allMenuItems = [
     { title: 'Achievements', url: '/achievements', icon: BarChart3, roles: ['employee', 'manager', 'hr', 'admin'] as UserRole[] },
     { title: 'Plan for Today', url: '/plan-for-day', icon: Target, roles: ['employee', 'manager', 'hr', 'admin'] as UserRole[] },
+    { title: 'Daily Plans', url: '/daily-plans', icon: ClipboardCheck, roles: ['manager', 'hr', 'admin'] as UserRole[] },
     { title: 'Calendar', url: '/calendar', icon: CalendarDays, roles: ['employee', 'manager', 'hr', 'admin'] as UserRole[] },
     { title: 'Tracker', url: '/tracker', icon: Clock, roles: ['employee', 'manager', 'hr', 'admin'] as UserRole[] },
     { title: 'Approvals', url: '/approvals', icon: CheckSquare, roles: ['manager', 'hr', 'admin'] as UserRole[], badge: pendingApprovals },
@@ -104,6 +105,7 @@ export default function AppSidebar({ userRole, pendingApprovals = 0, pendingReje
       items: [
         { title: 'Tracker', url: '/tracker', icon: Clock },
         { title: 'Plan for Today', url: '/plan-for-day', icon: Target },
+        { title: 'Daily Plans', url: '/daily-plans', icon: ClipboardCheck },
         { title: 'Calendar', url: '/calendar', icon: CalendarDays },
         { title: 'Achievements', url: '/achievements', icon: BarChart3 },
       ]
@@ -143,7 +145,18 @@ export default function AppSidebar({ userRole, pendingApprovals = 0, pendingReje
     }
   ];
 
-  const visibleItems = allMenuItems.filter(item => item.roles.includes(userRole));
+  const hiddenMenuItems = new Set([
+    'EOD Reports',
+    'Site Timesheet',
+    'Analytics',
+    'Organisation',
+    'Administration',
+    'Postponements',
+  ]);
+
+  const visibleItems = allMenuItems.filter(
+    item => !hiddenMenuItems.has(item.title) && item.roles.includes(userRole)
+  );
 
   const renderNavItem = (item: any) => {
     const isActiveItem = location === item.url || (item.url !== '/' && location.startsWith(item.url));
@@ -200,9 +213,17 @@ export default function AppSidebar({ userRole, pendingApprovals = 0, pendingReje
       <SidebarContent className="py-2">
         {userRole === 'admin' && !collapsed ? (
           <div className="px-2 space-y-4">
-            {adminNavGroups.map(group => (
-              <CollapsibleSidebarGroup key={group.id} group={group} renderItem={renderNavItem} />
-            ))}
+            {adminNavGroups.map(group => {
+              const filteredItems = group.items.filter(item => !hiddenMenuItems.has(item.title));
+              if (filteredItems.length === 0) return null;
+              return (
+                <CollapsibleSidebarGroup
+                  key={group.id}
+                  group={{ ...group, items: filteredItems }}
+                  renderItem={renderNavItem}
+                />
+              );
+            })}
           </div>
         ) : (
           <SidebarGroup>

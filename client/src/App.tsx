@@ -15,6 +15,7 @@ import AppSidebar from '@/components/AppSidebar';
 import TrackerPage from '@/pages/TrackerPage';
 import AchievementsPage from '@/pages/AchievementsPage';
 import ApprovalPage from '@/pages/ApprovalPage';
+import DailyPlansSubmittedPage from '@/pages/DailyPlansSubmittedPage';
 import ReportsPage from '@/pages/ReportsPage';
 import OrganisationPage from '@/pages/OrganisationPage';
 import UsersPage from '@/pages/UsersPage';
@@ -117,9 +118,14 @@ function AuthenticatedApp() {
                 <TaskEntryPage user={user} />
               </Route>
               {(user.role === 'manager' || user.role === 'hr' || user.role === 'admin') && (
-                <Route path="/approvals">
-                  <ApprovalPage user={user} />
-                </Route>
+                <>
+                  <Route path="/approvals">
+                    <ApprovalPage user={user} />
+                  </Route>
+                  <Route path="/daily-plans">
+                    <DailyPlansSubmittedPage />
+                  </Route>
+                </>
               )}
               <Route path="/reports">
                 <ReportsPage user={user} />

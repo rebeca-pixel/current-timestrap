@@ -879,23 +879,33 @@ export default function PlanForDayPage() {
     // Strip UI-only fields before sending
     const normalized = scheduled.map(({ _startMin, _endMin, _pinIgnored, pinnedStart, ...rest }: any) => rest);
 
+    const trimmedReason = commonReason.trim();
+    const alnumCount = trimmedReason.replace(/[^a-zA-Z0-9]/g, '').length;
+    if (showUnselectedForm && (!trimmedReason || !commonNewDueDate)) {
+      toast({ title: 'Missing Information', description: 'Please provide a reason and new due date.', variant: 'destructive' });
+      return;
+    }
+    if (showUnselectedForm && (trimmedReason.length < 5 || alnumCount < 5)) {
+      toast({
+        title: 'Invalid Reason',
+        description: 'Please enter a valid reason with at least 5 characters (letters or numbers, not just symbols like ".").',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     const unselected = availableTasks
       .filter((task: any) => !userTasks.find(s => s.id === task.id))
       .map((task: any) => ({
         taskId: task.id,
         taskName: task.task_name,
-        reason: commonReason,
+        reason: trimmedReason,
         newDueDate: commonNewDueDate,
         start_date: task.start_date,
         end_date: task.end_date,
         progress: task.progress,
         isOverdue: task.isOverdue,
       }));
-
-    if (showUnselectedForm && (!commonReason || !commonNewDueDate)) {
-      toast({ title: 'Missing Information', description: 'Please provide a reason and new due date.', variant: 'destructive' });
-      return;
-    }
 
     persistPlanSchedule(normalized);
 
@@ -1610,7 +1620,10 @@ export default function PlanForDayPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                       <div className="space-y-3">
                         <Label className="text-slate-500 font-bold text-xs uppercase">Reason for Deviation *</Label>
-                        <Textarea placeholder="Justification..." value={commonReason} onChange={(e) => setCommonReason(e.target.value)} className="bg-white border-slate-300 text-slate-900 min-h-[120px]" />
+                        <Textarea placeholder="Justification (minimum 5 characters)..." value={commonReason} onChange={(e) => setCommonReason(e.target.value)} className="bg-white border-slate-300 text-slate-900 min-h-[120px]" />
+                        <p className={`text-xs ${commonReason.trim().replace(/[^a-zA-Z0-9]/g, '').length >= 5 ? 'text-emerald-600' : 'text-slate-500'}`}>
+                          Minimum 5 characters required (letters/numbers, e.g. not "." or symbols only).
+                        </p>
                       </div>
                       <div className="space-y-3">
                         <Label className="text-slate-500 font-bold text-xs uppercase">New Target Due Date *</Label>

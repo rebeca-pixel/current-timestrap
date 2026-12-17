@@ -4305,6 +4305,19 @@ export async function registerRoutes(
         }
       }
 
+      if (Array.isArray(unselectedTasks) && unselectedTasks.length > 0) {
+        for (const ut of unselectedTasks) {
+          const trimmedReason = String(ut?.reason || '').trim();
+          const alnumCount = trimmedReason.replace(/[^a-zA-Z0-9]/g, '').length;
+          if (trimmedReason.length < 5 || alnumCount < 5) {
+            return res.status(400).json({
+              error: 'Please enter a valid reason with at least 5 characters (letters or numbers, not just symbols like ".").',
+              message: 'Please enter a valid reason with at least 5 characters (letters or numbers, not just symbols like ".").',
+            });
+          }
+        }
+      }
+
       // Plan window is always open unless explicitly restricted by other future logic
       const isInTimeWindow = true;
       let plan;

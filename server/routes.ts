@@ -4840,6 +4840,104 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/admin/all-plans", async (req, res) => {
+    try {
+      const istNow = new Date(new Date().getTime() + (new Date().getTimezoneOffset() * 60000) + (5.5 * 60 * 60 * 1000));
+      const date = (req.query.date as string) || istNow.toISOString().split('T')[0];
+
+      const allEmps = await storage.getEmployees();
+      const employeeMap = new Map<string, any>();
+      allEmps.forEach(e => employeeMap.set(e.id, e));
+
+      // Fetch all daily plans for the requested date
+      const plansRes = await pool.query(
+        `SELECT id, employee_id as "employeeId", date, submitted_at as "submittedAt"
+         FROM daily_plans
+         WHERE date = $1`,
+        [date]
+      );
+      const planByEmp = new Map<string, any>();
+      const planIds: string[] = [];
+      plansRes.rows.forEach((p: any) => {
+        planByEmp.set(p.employeeId, p);
+        planIds.push(p.id);
+      });
+
+      // Batch fetch plan tasks for those plans
+      const tasksByPlan = new Map<string, any[]>();
+      if (planIds.length > 0) {
+        const allTasks = await storage.getBatchPlanTasksByPlanIds(planIds);
+        allTasks.forEach((t: any) => {
+          const schedule = typeof t.scheduleData === 'string'
+            ? (() => { try { return JSON.parse(t.scheduleData); } catch { return {}; } })()
+            : (t.scheduleData || {});
+          const subtasks = schedule.subtaskName
+            || (Array.isArray(schedule.subtaskNames) ? schedule.subtaskNames.join(', ') : '')
+            || '';
+          const mapped = {
+            id: t.id,
+            start: schedule.startTime || null,
+            end: schedule.endTime || null,
+            minutes: schedule.durationMinutes ?? null,
+            projectName: t.projectName || '',
+            keyStep: schedule.keyStepName || schedule.keyStep || '',
+            taskName: t.taskName,
+            subtasks,
+          };
+          const list = tasksByPlan.get(t.planId) || [];
+          list.push(mapped);
+          tasksByPlan.set(t.planId, list);
+        });
+      }
+
+      // Fetch postponements for the requested date
+      let postponed: any[] = [];
+      try {
+        const postRes = await pool.query(
+          `SELECT id, task_id, task_name, reason, new_due_date, postponed_by, postponed_at
+           FROM task_postponements
+           WHERE DATE(postponed_at) = $1::date
+           ORDER BY postponed_at DESC`,
+          [date]
+        );
+        postponed = postRes.rows.map((row: any) => {
+          const emp = employeeMap.get(row.postponed_by);
+          return {
+            id: row.id,
+            employeeId: row.postponed_by,
+            name: emp?.name || 'Unknown',
+            department: emp?.department || 'Unassigned',
+            projectName: '',
+            taskName: row.task_name || '—',
+            newDate: row.new_due_date || '—',
+            reason: row.reason || '',
+            postponedAt: row.postponed_at,
+          };
+        });
+      } catch (e) {
+        console.error("Admin all-plans postponements fetch failed:", e);
+      }
+
+      const employees = allEmps.map((emp: any) => {
+        const plan = planByEmp.get(emp.id);
+        return {
+          id: emp.id,
+          name: emp.name,
+          code: emp.employeeCode,
+          department: emp.department || 'Unassigned',
+          active: emp.isActive !== false,
+          submittedAt: plan?.submittedAt || null,
+          tasks: plan ? (tasksByPlan.get(plan.id) || []) : [],
+        };
+      });
+
+      res.json({ employees, postponed });
+    } catch (error) {
+      console.error("Get admin all-plans error:", error);
+      res.status(500).json({ error: "Failed to fetch all employees' plans" });
+    }
+  });
+
   app.patch("/api/daily-plans/tasks/:taskId/status", async (req, res) => {
     try {
       const { taskId } = req.params;

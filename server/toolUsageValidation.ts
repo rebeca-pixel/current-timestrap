@@ -52,6 +52,16 @@ async function tgQuery(sql: string, params: any[]): Promise<{ rows: any[]; rowCo
   }
 }
 
+function timeGuardInstant(expression: string): string {
+  // TimeGuard may store local IST wall times without a zone; interpret those
+  // as IST, while preserving the instant in timezone-aware columns.
+  return `(CASE
+    WHEN pg_typeof(${expression}) = 'timestamp without time zone'::regtype
+    THEN ${expression} AT TIME ZONE 'Asia/Kolkata'
+    ELSE ${expression}::timestamptz
+  END)`;
+}
+
 /**
  * Validates the "Tools Used" selected on a timesheet entry against TimeGuard
  * Agent's actual tool-usage logs (table: employee_tool_usage).
@@ -141,8 +151,8 @@ export async function validateToolUsage(
     `SELECT DISTINCT tool_name
      FROM employee_tool_usage
      WHERE employee_code = $1
-       AND start_time < $3::timestamptz
-       AND end_time > $2::timestamptz`,
+       AND ${timeGuardInstant("start_time")} < $3::timestamptz
+       AND ${timeGuardInstant("end_time")} > $2::timestamptz`,
     [employeeCode, entryStartUtc, entryEndUtc]
   );
 
@@ -209,12 +219,12 @@ export async function getToolActivitySummary(
 
   const result = await tgQuery(
     `SELECT tool_name,
-            GREATEST(start_time, $2::timestamptz) AS clipped_start,
-            LEAST(end_time, $3::timestamptz) AS clipped_end
+            GREATEST(${timeGuardInstant("start_time")}, $2::timestamptz) AS clipped_start,
+            LEAST(${timeGuardInstant("end_time")}, $3::timestamptz) AS clipped_end
      FROM employee_tool_usage
      WHERE employee_code = $1
-       AND start_time < $3::timestamptz
-       AND end_time > $2::timestamptz`,
+       AND ${timeGuardInstant("start_time")} < $3::timestamptz
+       AND ${timeGuardInstant("end_time")} > $2::timestamptz`,
     [employeeCode, entryStartUtc, entryEndUtc]
   );
 
@@ -309,16 +319,16 @@ export async function getActivityLogEntries(
             COALESCE(productive, productivity, true) AS productive,
             GREATEST(
               EXTRACT(EPOCH FROM (
-                LEAST(COALESCE(end_time, $3::timestamptz), $3::timestamptz)
-                - GREATEST(start_time, $2::timestamptz)
+                LEAST(${timeGuardInstant("COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0)))")}, $3::timestamptz)
+                - GREATEST(${timeGuardInstant("start_time")}, $2::timestamptz)
               )),
               0
             ) AS clipped_duration_seconds
      FROM activity_logs
      WHERE employee_id = $1
        AND activity_type IN ('app', 'website')
-       AND start_time < $3::timestamptz
-       AND COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0))) > $2::timestamptz
+       AND ${timeGuardInstant("start_time")} < $3::timestamptz
+       AND ${timeGuardInstant("COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0)))")} > $2::timestamptz
      ORDER BY clipped_duration_seconds DESC
      LIMIT $4`,
     [employeeId, entryStartUtc, entryEndUtc, maxEntries]
@@ -449,16 +459,16 @@ export async function getActualWorkedTools(
             COALESCE(window_title, '') AS window_title,
             COALESCE(website, '') AS website,
             COALESCE(url, '') AS url,
-            GREATEST(start_time, $2::timestamptz) AS clipped_start,
+            GREATEST(${timeGuardInstant("start_time")}, $2::timestamptz) AS clipped_start,
             LEAST(
-              COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0))),
+              ${timeGuardInstant("COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0)))")},
               $3::timestamptz
             ) AS clipped_end
      FROM activity_logs
      WHERE employee_id = $1
        AND activity_type IN ('app', 'website')
-       AND start_time < $3::timestamptz
-       AND COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0))) > $2::timestamptz
+       AND ${timeGuardInstant("start_time")} < $3::timestamptz
+       AND ${timeGuardInstant("COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0)))")} > $2::timestamptz
      ORDER BY start_time ASC
      LIMIT $4`,
     [employeeId, entryStartUtc, entryEndUtc, maxRows]
@@ -590,8 +600,8 @@ export async function diagnoseTimeGuard(employeeCode: string, date?: string, sta
         "activity_logs_in_window",
         `SELECT COUNT(*)::int AS rows FROM activity_logs
          WHERE employee_id = $1 AND activity_type IN ('app','website')
-           AND start_time < $3::timestamptz
-           AND COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0))) > $2::timestamptz`,
+           AND ${timeGuardInstant("start_time")} < $3::timestamptz
+           AND ${timeGuardInstant("COALESCE(end_time, start_time + make_interval(secs => COALESCE(duration_seconds, 0)))")} > $2::timestamptz`,
         [employeeId, s, e]
       );
       if (inWindow?.[0]?.rows === 0) {
